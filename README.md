@@ -16,8 +16,8 @@ Track My Bus is a real-time bus tracking application designed to help users moni
 
 ## 🛠️ Technologies Used
 - Frontend: HTML, CSS, JavaScript  
-- Backend: (Add if used – Node.js / Python / Java etc.)  
-- Database: (Add if used – MySQL / Firebase / MongoDB etc.)  
+- Backend: (Node.js )  
+- Database: (MongoDB )  
 - Version Control: Git & GitHub  
 
 ---
