@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Smart Bus Tracking System</title>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css" />
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;500;700&display=swap" rel="stylesheet">
+
+    <style>
+        body {
+            margin: 0;
+            font-family: 'Poppins', sans-serif;
+            background: #141414;
+        }
+
+        #map { height: 100vh; }
+
+        .header {
+            position: absolute;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(20,20,20,0.9);
+            padding: 12px 25px;
+            border-radius: 12px;
+            z-index: 1000;
+            font-size: 20px;
+            font-weight: 600;
+            color: #fff;
+        }
+
+        .header span { color: #e50914; }
+
+        .panel {
+            position: absolute;
+            top: 80px;
+            left: 20px;
+            width: 320px;
+            background: rgba(30,30,30,0.95);
+            padding: 20px;
+            border-radius: 16px;
+            z-index: 1000;
+        }
+
+        input, select {
+            width: 100%;
+            padding: 10px;
+            margin-bottom: 12px;
+            border-radius: 8px;
+            border: none;
+            background: #2a2a2a;
+            color: #fff;
+        }
+
+        button {
+            width: 100%;
+            padding: 10px;
+            border-radius: 8px;
+            border: none;
+            font-weight: 500;
+            cursor: pointer;
+            background: linear-gradient(45deg, #e50914, #ff3c3c);
+            color: white;
+        }
+
+        .suggestions {
+            background: #f4f4f4;
+            border-radius: 8px;
+            max-height: 200px;
+            overflow-y: auto;
+            margin-bottom: 10px;
+        }
+
+        .suggestion-item {
+            padding: 8px;
+            cursor: pointer;
+            border-bottom: 1px solid #ddd;
+            color: #222;
+        }
+
+        .suggestion-item:hover {
+            background: #e0e0e0;
+        }
+
+        .schedule-box {
+            margin-top: 15px;
+            background: #111;
+            padding: 10px;
+            border-radius: 10px;
+            font-size: 13px;
+            color: #00bfff;
+        }
+    </style>
+</head>
+<body>
+
+<div class="header">
+    🚍 <span>Smart</span> Bus Tracking
+</div>
+
+<div class="panel">
+    <h3 style="color:white;">Route Planner</h3>
+
+    <input type="text" id="startInput" placeholder="Search Start Location">
+    <div id="startSuggestions" class="suggestions"></div>
+
+    <input type="text" id="destInput" placeholder="Search Destination">
+    <div id="destSuggestions" class="suggestions"></div>
+
+    <!-- DATE PICKER -->
+    <input type="date" id="busDate">
+
+    <!-- TIME SLOT -->
+    <select id="timeSlot">
+        <option value="">Select Bus Time</option>
+        <option value="08:00">08:00 AM</option>
+        <option value="10:00">10:00 AM</option>
+        <option value="13:00">01:00 PM</option>
+        <option value="17:00">05:00 PM</option>
+    </select>
+
+    <button onclick="confirmRoute()">Confirm Route</button>
+
+    <div class="schedule-box" id="scheduleInfo">
+        No route scheduled
+    </div>
+</div>
+
+<div id="map"></div>
+
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+<script src="/socket.io/socket.io.js"></script>
+
+<script>
+
+const map = L.map('map').setView([28.6139, 77.2090], 12);
+
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '© OpenStreetMap'
+}).addTo(map);
+
+const socket = io();
+let routeLine = null;
+
+/* ---------------- SEARCH ---------------- */
+async function searchAndSuggest(inputId, suggestionId) {
+
+    const query = document.getElementById(inputId).value;
+    if (query.length < 3) return;
+
+    try {
+        const res = await fetch(`/api/search?q=${encodeURIComponent(query)}`);
+        const data = await res.json();
+
+        const suggestionBox = document.getElementById(suggestionId);
+        suggestionBox.innerHTML = "";
+
+        data.forEach(place => {
+
+            const div = document.createElement("div");
+            div.className = "suggestion-item";
+            div.innerHTML = `📍 ${place.display_name}`;
+
+            div.onclick = () => {
+                document.getElementById(inputId).value = place.display_name;
+                document.getElementById(inputId).dataset.lat = place.lat;
+                document.getElementById(inputId).dataset.lng = place.lon;
+                suggestionBox.innerHTML = "";
+            };
+
+            suggestionBox.appendChild(div);
+        });
+
+    } catch (error) {
+        console.error("Search failed:", error);
+    }
+}
+
+document.getElementById("startInput")
+    .addEventListener("input", () =>
+        searchAndSuggest("startInput","startSuggestions")
+    );
+
+document.getElementById("destInput")
+    .addEventListener("input", () =>
+        searchAndSuggest("destInput","destSuggestions")
+    );
+
+/* ---------------- CONFIRM ROUTE ---------------- */
+async function confirmRoute() {
+
+    const start = document.getElementById("startInput");
+    const dest = document.getElementById("destInput");
+    const selectedDate = document.getElementById("busDate").value;
+    const selectedTime = document.getElementById("timeSlot").value;
+
+    if (!start.dataset.lat || !dest.dataset.lat) {
+        alert("Select locations from suggestions.");
+        return;
+    }
+
+    if (!selectedDate || !selectedTime) {
+        alert("Please select date and time.");
+        return;
+    }
+
+    const departure = new Date(`${selectedDate}T${selectedTime}:00`);
+
+    const routeUrl =
+        `https://router.project-osrm.org/route/v1/driving/` +
+        `${start.dataset.lng},${start.dataset.lat};` +
+        `${dest.dataset.lng},${dest.dataset.lat}` +
+        `?overview=full&geometries=geojson`;
+
+    const res = await fetch(routeUrl);
+    const data = await res.json();
+
+    if (!data.routes || !data.routes.length) {
+        alert("No route found.");
+        return;
+    }
+
+    const coords = data.routes[0].geometry.coordinates;
+
+    const leafletRoute = coords.map(c => [c[1], c[0]]);
+    const formattedRoute = coords.map(c => ({
+        lat: c[1],
+        lng: c[0]
+    }));
+
+    if (routeLine) map.removeLayer(routeLine);
+
+    routeLine = L.polyline(leafletRoute, {
+        color: "#00bfff",
+        weight: 6
+    }).addTo(map);
+
+    // SAVE FULL TIMESTAMP
+    localStorage.setItem("routeData", JSON.stringify({
+        start: start.value,
+        destination: dest.value,
+        departureTime: departure.getTime(),
+        route: formattedRoute
+    }));
+
+    socket.emit("newRoute", {
+        route: formattedRoute,
+        departureTime: departure.getTime()
+    });
+
+    window.location.href = "track.html";
+}
+
+</script>
+
+</body>
+</html>

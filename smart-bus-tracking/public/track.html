@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Track My Bus</title>
+    <meta charset="utf-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;500;700&display=swap" rel="stylesheet">
+
+    <style>
+        body {
+            margin: 0;
+            font-family: 'Poppins', sans-serif;
+            background: #f5f7fb;
+        }
+
+        #map { height: 55vh; }
+
+        .topbar {
+            padding: 15px;
+            background: white;
+            text-align: center;
+            font-weight: 600;
+            font-size: 18px;
+            color: #007bff;
+        }
+
+        .card {
+            background: white;
+            margin: 15px;
+            padding: 20px;
+            border-radius: 16px;
+            box-shadow: 0 5px 20px rgba(0,0,0,0.08);
+        }
+
+        .bus-number {
+            font-size: 22px;
+            font-weight: 700;
+        }
+
+        .badge {
+            display: inline-block;
+            padding: 5px 10px;
+            border-radius: 20px;
+            font-size: 12px;
+            background: #d4f8e8;
+            color: #1aa260;
+            margin-top: 5px;
+        }
+
+        .countdown {
+            margin-top: 10px;
+            font-weight: 600;
+            color: #ff9800;
+        }
+
+        .grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr 1fr;
+            gap: 10px;
+            margin-top: 15px;
+        }
+
+        .info-box {
+            background: #f2f6ff;
+            padding: 12px;
+            border-radius: 12px;
+            text-align: center;
+        }
+
+        .info-title {
+            font-size: 12px;
+            color: #888;
+        }
+
+        .info-value {
+            font-weight: 600;
+            margin-top: 5px;
+        }
+    </style>
+</head>
+<body>
+
+<div class="topbar">
+    TrackMyBus
+</div>
+
+<div id="map"></div>
+
+<div class="card">
+    <div class="bus-number">B-42</div>
+    <div id="routeText"></div>
+    <div class="badge">✔ On Time</div>
+    <div class="countdown" id="countdownBox"></div>
+
+    <div class="grid">
+        <div class="info-box">
+            <div class="info-title">Arrival</div>
+            <div class="info-value" id="arrival">Scheduled</div>
+        </div>
+
+        <div class="info-box">
+            <div class="info-title">Speed</div>
+            <div class="info-value" id="speed">0 km/h</div>
+        </div>
+
+        <div class="info-box">
+            <div class="info-title">Distance</div>
+            <div class="info-value" id="distance">--</div>
+        </div>
+    </div>
+</div>
+
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+<script src="/socket.io/socket.io.js"></script>
+
+<script>
+
+const socket = io();
+const routeData = JSON.parse(localStorage.getItem("routeData"));
+
+if (!routeData) {
+    alert("No route data found.");
+    window.location.href = "/";
+}
+
+document.getElementById("routeText").innerHTML =
+    routeData.start + " → " + routeData.destination;
+
+/* MAP SETUP */
+const map = L.map('map').setView([28.6139, 77.2090], 12);
+
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '© OpenStreetMap'
+}).addTo(map);
+
+let busMarker;
+
+/* -------- DEPARTURE TIME -------- */
+const countdownBox = document.getElementById("countdownBox");
+let departureTime = routeData.departureTime;
+let hasDeparted = false;
+
+/* -------- COUNTDOWN -------- */
+const countdownInterval = setInterval(() => {
+
+    if (!departureTime) return;
+
+    const now = Date.now();
+    const diff = departureTime - now;
+
+    if (diff <= 0) {
+        countdownBox.innerHTML = "🟢 Bus Departed";
+        hasDeparted = true;
+        clearInterval(countdownInterval);
+    } else {
+        const mins = Math.floor(diff / 60000);
+        const secs = Math.floor((diff % 60000) / 1000);
+
+        countdownBox.innerHTML =
+            `🕒 Departure in ${mins}m ${secs}s`;
+    }
+
+}, 1000);
+
+/* -------- BUS LOCATION -------- */
+socket.on("busLocations", (buses) => {
+
+    buses.forEach(bus => {
+
+        // Create marker immediately at initial position
+        if (!busMarker) {
+
+            const icon = L.icon({
+                iconUrl: 'https://cdn-icons-png.flaticon.com/512/3448/3448339.png',
+                iconSize: [45,45],
+                iconAnchor: [22,22]
+            });
+
+            busMarker = L.marker([bus.lat, bus.lng], {icon})
+                .addTo(map);
+
+            map.panTo([bus.lat, bus.lng]);
+        }
+
+        // Move only after departure
+        if (hasDeparted) {
+            busMarker.setLatLng([bus.lat, bus.lng]);
+            map.panTo([bus.lat, bus.lng]);
+        }
+
+    });
+});
+
+/* -------- DYNAMIC STATS AFTER DEPARTURE -------- */
+setInterval(() => {
+
+    if (!hasDeparted) return;
+
+    document.getElementById("arrival").innerText =
+        Math.floor(Math.random()*10)+1 + " mins";
+
+    document.getElementById("speed").innerText =
+        Math.floor(Math.random()*20)+40 + " km/h";
+
+    document.getElementById("distance").innerText =
+        (Math.random()*5).toFixed(1) + " km";
+
+}, 4000);
+
+</script>
+
+</body>
+</html>
